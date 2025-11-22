@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Wheel Spinner</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    --bg-dark: #0f172a;
+    --panel-dark: #111827;
+    --text-dark: #e5e7eb;
+    --bg-light: #f9fafb;
+    --panel-light: #ffffff;
+    --text-light: #111827;
+    --ring: #374151;
+    --accent: #f59e0b;
+  }
+  body {
+    margin: 0;
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial;
+    display: flex; flex-direction: column; align-items: center;
+    background: var(--bg-dark); color: var(--text-dark);
+    transition: background 0.3s, color 0.3s;
+  }
+  body.light { background: var(--bg-light); color: var(--text-light); }
+  header {
+    width: 100%; display: flex; justify-content: space-between; align-items: center;
+    padding: 10px 20px; background: var(--panel-dark);
+    transition: background 0.3s;
+  }
+  body.light header { background: var(--panel-light); }
+  .controls { display: flex; gap: 10px; flex-wrap: wrap; }
+  .wheel-wrap { position: relative; margin-top: 16px; width: 520px; height: 520px; display: grid; place-items: center; }
+  canvas {
+    width: 500px; height: 500px; border: 10px solid var(--ring); border-radius: 50%;
+    cursor: pointer; background: transparent;
+  }
+  /* Ensure the pointer does not block clicks on the canvas */
+  .pointer {
+    position: absolute; top: 50%; right: 0; transform: translate(0,-50%);
+    width: 0; height: 0;
+    border-top: 18px solid transparent;
+    border-bottom: 18px solid transparent;
+    border-right: 28px solid var(--accent);
+    z-index: 2; filter: drop-shadow(0 2px 2px rgba(0,0,0,0.45));
+    pointer-events: none;
+  }
+  .result { margin-top: 10px; font-weight: 700; }
+  .panel {
+    width: 520px; background: var(--panel-dark); border-radius: 8px; padding: 12px; margin-top: 12px;
+    transition: background 0.3s;
+  }
+  body.light .panel { background: var(--panel-light); }
+  .sector-row {
+    display: grid; grid-template-columns: 1fr 90px 90px; gap: 8px; align-items: center; margin-bottom: 8px;
+  }
+  .sector-row input[type="text"] {
+    padding: 8px; border: 1px solid #1f2937; border-radius: 6px; background: transparent; color: inherit;
+  }
+  .sector-row input[type="color"] {
+    height: 36px; width: 100%; border: 1px solid #1f2937; border-radius: 6px; background: transparent;
+  }
+  .sector-row button {
+    height: 36px; border-radius: 6px; border: 1px solid #1f2937; background: transparent; color: inherit; cursor: pointer;
+  }
+  .toolbar { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; width: 520px; }
+  .btn { padding: 8px 12px; border-radius: 6px; border: 1px solid #1f2937; background: transparent; color: inherit; cursor: pointer; }
+  .btn-primary { border: none; background: var(--accent); color: #111827; font-weight: 700; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Wheel Spinner</h1>
+  <div class="controls">
+    <button class="btn" id="themeBtn">Toggle theme</button>
+    <button class="btn" id="saveBtn">Save .wsp</button>
+    <input type="file" id="loadFile" accept=".wsp,application/json" style="display:none">
+    <button class="btn" id="loadBtn">Load .wsp</button>
+  </div>
+</header>
+
+<div class="wheel-wrap">
+  <canvas id="wheel" width="500" height="500" aria-label="Wheel spinner"></canvas>
+  <div class="pointer" aria-hidden="true"></div>
+</div>
+<div class="result" id="result">Click the wheel to spin.</div>
+
+<div class="panel" id="editor"></div>
+<div class="toolbar">
+  <button class="btn-primary" id="addSector">Add sector</button>
+  <button class="btn" id="shuffleColors">Shuffle colors</button>
+  <button class="btn" id="reset">Reset sample</button>
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+  'use strict';
+
+  /* State */
+  let sectors = [
+    { name: "Red", color: "#ef4444" },
+    { name: "Green", color: "#22c55e" },
+    { name: "Blue", color: "#3b82f6" },
+    { name: "Gold", color: "#f59e0b" }
+  ];
+
+  const palette = ["#ef4444","#22c55e","#3b82f6","#f59e0b","#8b5cf6","#14b8a6","#e11d48","#06b6d4","#a3e635","#f97316","#f43f5e","#10b981","#6366f1","#84cc16","#d946ef"];
+  const canvas = document.getElementById("wheel");
+  const ctx = canvas.getContext("2d");
+  const resultEl = document.getElementById("result");
+  const editorEl = document.getElementById("editor");
+
+  let spinning = false;
+  let currentRotation = 0; // degrees
+
+  /* Helpers */
+  function safeName(name) {
+    var s = String(name == null ? "" : name).trim();
+    return s.length ? s : "Unnamed";
+  }
+  function randomColor() {
+    return palette[Math.floor(Math.random() * palette.length)];
+  }
+  function getContrastColor(hex) {
+    if (typeof hex !== 'string' || !/^#([0-9a-fA-F]{6})$/.test(hex)) return "#fff";
+    var r = parseInt(hex.substr(1,2),16);
+    var g = parseInt(hex.substr(3,2),16);
+    var b = parseInt(hex.substr(5,2),16);
+    var brightness = (r*299 + g*587 + b*114) / 1000;
+    return brightness > 128 ? "#000" : "#fff";
+  }
+
+  /* Draw wheel at a rotation */
+function drawWheel(rotationDeg = currentRotation) {
+  const size = canvas.width;
+  const radius = size / 2;
+  ctx.clearRect(0, 0, size, size);
+
+  const n = sectors.length;
+  if (n === 0) return;
+
+  const sweepRad = (2 * Math.PI) / n;
+  const rotationRad = rotationDeg * Math.PI / 180;
+
+  // Dynamic font size based on number of sectors
+  const baseFont = 24; 
+  const minFont = 10;
+  const fontSize = Math.max(minFont, baseFont * (12 / n));
+
+  ctx.save();
+  ctx.translate(radius, radius);
+  ctx.rotate(rotationRad);
+
+  for (let i = 0; i < n; i++) {
+    const sector = sectors[i];
+    const start = i * sweepRad;
+    const end = start + sweepRad;
+
+    // Draw slice
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, radius, start, end);
+    ctx.closePath();
+    ctx.fillStyle = sector.color || "#cccccc";
+    ctx.fill();
+    ctx.strokeStyle = "#00000055";
+    ctx.stroke();
+
+    // Radial label (word runs outward, centered in slice)
+const mid = start + sweepRad / 2;
+ctx.save();
+ctx.rotate(mid);
+
+const text = safeName(sector.name);
+
+// Dynamic font size based on number of sectors
+const baseFont = 24;
+const minFont = 10;
+const fontSize = Math.max(minFont, baseFont * (12 / n));
+
+ctx.font = `${fontSize}px system-ui, -apple-system, Segoe UI, Roboto, Arial`;
+ctx.textAlign = "center";
+ctx.textBaseline = "middle";
+
+// Position halfway between hub and rim
+const labelRadius = radius / 2;
+
+ctx.fillStyle = "#fff";
+ctx.strokeStyle = "#000";
+ctx.lineWidth = 3;
+ctx.strokeText(text, labelRadius, 0);
+ctx.fillText(text, labelRadius, 0);
+
+ctx.restore();
+  }
+
+  ctx.restore();
+}
+  /* Determine result given a rotation (pointer at 0° right side) */
+  function getResultIndex(rotationDeg) {
+    const n = sectors.length;
+    const sweep = 360 / n;
+    const pointerOnWheel = (360 - (rotationDeg % 360) + 360) % 360;
+    let index = Math.floor(pointerOnWheel / sweep);
+    if (index >= n) index = n - 1;
+    return index;
+  }
+
+  /* Spin with redraw-based rotation */
+  function spin() {
+  if (spinning || sectors.length === 0) return;
+  spinning = true;
+
+  const duration = 3800;
+  const extra = Math.random() * 360;
+  const rotations = 5 + Math.floor(Math.random() * 3);
+  const finalAngle = currentRotation + rotations * 360 + extra;
+
+  const start = performance.now();
+  const startAngle = currentRotation;
+
+  function frame(now) {
+    const t = Math.min((now - start) / duration, 1);
+    const ease = 1 - Math.pow(1 - t, 3);
+    const angle = startAngle + ease * (finalAngle - startAngle);
+    canvas.style.transform = `rotate(${angle}deg)`;
+    if (t < 1) {
+      requestAnimationFrame(frame);
+    } else {
+      currentRotation = ((finalAngle % 360) + 360) % 360;
+      const idx = getResultIndex(currentRotation);
+      const chosen = sectors[idx];
+      resultEl.textContent = "Result: " + safeName(chosen.name);
+      spinning = false;
+
+      // Keep the wheel at its final resting angle
+      canvas.style.transform = `rotate(${currentRotation}deg)`;
+    }
+  }
+  requestAnimationFrame(frame);
+}
+  /* Editor */
+  function renderEditor() {
+    editorEl.innerHTML = "";
+    for (let i = 0; i < sectors.length; i++) {
+      const s = sectors[i];
+      const row = document.createElement("div");
+      row.className = "sector-row";
+      row.dataset.index = String(i);
+
+      const nameInput = document.createElement("input");
+      nameInput.type = "text";
+      nameInput.value = s.name || "";
+      nameInput.placeholder = "Sector name";
+      nameInput.addEventListener("input", function (e) {
+        const idx = Number(row.dataset.index);
+        if (!Number.isFinite(idx)) return;
+        sectors[idx].name = e.target.value;
+        drawWheel();
+      });
+
+      const colorInput = document.createElement("input");
+      colorInput.type = "color";
+      colorInput.value = s.color || "#cccccc";
+      colorInput.addEventListener("input", function (e) {
+        const idx = Number(row.dataset.index);
+        if (!Number.isFinite(idx)) return;
+        sectors[idx].color = e.target.value;
+        drawWheel();
+      });
+
+      const delBtn = document.createElement("button");
+      delBtn.textContent = "Delete";
+      delBtn.addEventListener("click", function () {
+        const idx = Number(row.dataset.index);
+        if (!Number.isFinite(idx)) return;
+        sectors.splice(idx, 1);
+        currentRotation = 0;
+        resultEl.textContent = "Click the wheel to spin.";
+        drawWheel(0);
+        renderEditor();
+      });
+
+      row.appendChild(nameInput);
+      row.appendChild(colorInput);
+      row.appendChild(delBtn);
+      editorEl.appendChild(row);
+    }
+  }
+
+  /* Events */
+  canvas.addEventListener("click", spin);
+
+  document.getElementById("themeBtn").addEventListener("click", function () {
+    document.body.classList.toggle("light");
+  });
+
+  document.getElementById("addSector").addEventListener("click", function () {
+    sectors.push({ name: "New sector", color: randomColor() });
+    drawWheel();
+    renderEditor();
+  });
+
+  document.getElementById("shuffleColors").addEventListener("click", function () {
+    sectors = sectors.map(function (s) { return { name: s.name, color: randomColor() }; });
+    drawWheel();
+    renderEditor();
+  });
+
+  document.getElementById("reset").addEventListener("click", function () {
+    sectors = [
+      { name: "Red", color: "#ef4444" },
+      { name: "Green", color: "#22c55e" },
+      { name: "Blue", color: "#3b82f6" },
+      { name: "Gold", color: "#f59e0b" }
+    ];
+    currentRotation = 0;
+    resultEl.textContent = "Click the wheel to spin.";
+    drawWheel(0);
+    renderEditor();
+  });
+
+  /* Save / Load .wsp */
+  document.getElementById("saveBtn").addEventListener("click", function () {
+    try {
+      const data = { sectors: sectors.map(function (s) { return { name: safeName(s.name), color: s.color || "#cccccc" }; }) };
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "wheel.wsp";
+      a.click();
+    } catch (err) {
+      alert("Failed to save project: " + err.message);
+    }
+  });
+
+  document.getElementById("loadBtn").addEventListener("click", function () {
+    document.getElementById("loadFile").click();
+  });
+
+  document.getElementById("loadFile").addEventListener("change", function (e) {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = function () {
+      try {
+        const parsed = JSON.parse(reader.result);
+        const incoming = Array.isArray(parsed) ? parsed : parsed.sectors;
+        if (!Array.isArray(incoming)) throw new Error("Invalid file format");
+        sectors = incoming.map(function (s) {
+          return {
+            name: safeName(s && s.name),
+            color: String((s && s.color) || "#cccccc")
+          };
+        });
+        currentRotation = 0;
+        resultEl.textContent = "Click the wheel to spin.";
+        drawWheel(0);
+        renderEditor();
+      } catch (err) {
+        alert("Invalid WSP file: " + err.message);
+      }
+    };
+    reader.readAsText(file);
+  });
+
+  /* Init */
+  drawWheel(0);
+  renderEditor();
+});
+</script>
+</body>
+</html>
